@@ -53,19 +53,10 @@ export function validationErrors(issues = []) {
 const onError = (err, c) => {
     const currentStatus = "status" in err ? err.status : c.newResponse(null).status;
     const statusCode = currentStatus !== OK ? currentStatus : INTERNAL_SERVER_ERROR;
-    // Drizzle's message for a failed query is the raw SQL and its params. The real reason sits in
-    // `cause`, so log that, and give the client only the Postgres error code.
-    const isQueryError = "query" in err && "params" in err;
-    if (isQueryError)
-        console.error("Database query failed:", err.message, err.cause);
-    const dbCode = err.cause?.code;
-    const message = isQueryError
-        ? `Something went wrong while saving to the database${dbCode ? ` (code ${dbCode})` : ""}. Please try again or contact support.`
-        : err.message || "Internal server error";
     return c.json({
         success: false,
         status: statusCode,
-        message,
+        message: err.message || "Internal server error",
         errors: err.errData,
         // Duplicate-number conflicts name the offending form field so the UI can highlight it.
         ...(typeof err.errData?.field === "string" && { field: err.errData.field }),
