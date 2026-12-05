@@ -589,13 +589,6 @@
       "when": 1790142276709,
       "tag": "0083_curved_sunspot",
       "breakpoints": true
-    },
-    {
-      "idx": 84,
-      "version": "7",
-      "when": 1796376256258,
-      "tag": "0084_restore_missing_tables",
-      "breakpoints": true
     }
   ]
 }
