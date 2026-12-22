@@ -1413,7 +1413,7 @@ export async function deviceSyncUpdate(message, topic) {
                 }
                 return null;
             }
-            logger.warn(`No pending ACK found for ${macFromTopic}`);
+            logger.debug(`No pending ACK found for ${macFromTopic}`);
             return null;
         }
         // Validate sequence number matches

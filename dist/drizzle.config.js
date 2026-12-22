@@ -17,6 +17,7 @@ export default defineConfig({
         },
     },
 });
+// above all dev and below all production based on the comment
 // railway
 // export default defineConfig({
 //   schema: "./dist/src/database/schemas/*",

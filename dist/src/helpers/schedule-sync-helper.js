@@ -8,7 +8,10 @@ import { findAndDeleteExpiredSchedules, findPendingSchedulesForStarter, MAX_DEVI
 import { buildDeviceSyncPayloads, dateToYYMMDD, todayAsYYMMDD } from "./motor-schedule-payload-helper.js";
 import { publishMultipleTimesInBackground } from "./settings-helpers.js";
 import { publishingMap, schedulePartialAckMap } from "./ack-tracker-hepler.js";
-import { isV2Payload } from "./payload-version-helper.js";
+import { isV2Payload, payloadVersionOf } from "./payload-version-helper.js";
+import { randomSequenceNumber } from "./mqtt-helpers.js";
+import { publishData, waitForAck } from "../services/db/mqtt-db-services.js";
+import { insertScheduleLog } from "../services/db/motor-schedule-logs-services.js";
 async function waitForPublishLock(starterId, maxWaitMs = 30000, intervalMs = 500) {
     const start = Date.now();
     while (publishingMap.get(starterId)) {
@@ -272,4 +275,86 @@ export async function triggerSyncForCreatedSchedules(records) {
         columns: { id: true, mac_address: true, pcb_number: true, device_allocation: true, motor_support_type: true, payload_version: true },
     });
     await Promise.allSettled(starters.map(s => pushPendingSchedulesForStarter(s, undefined, idsByStarter.get(s.id))));
+}
+// Stop / restart / delete tags per payload version — the same ones the admin panel and mobile app send.
+const SCHEDULE_CMD_TAGS = { "1.0": { cmd: 24, ack: 54 }, "2.0": { cmd: 4, ack: 34 } };
+const SCHEDULE_CMD_DELETE = 3;
+const DELETE_ACK_WAIT_MS = [10000, 10000, 10000];
+/** Slot n is bit (n - 1): slot 1 → 1, slot 3 → 4. */
+const encodeSlotMask = (slots) => Number(slots.reduce((mask, slot) => (slot >= 1 ? mask | (1n << BigInt(slot - 1)) : mask), 0n));
+/**
+ * Removes deleted schedules from the device. Delete used to only archive the row and free its
+ * slot, so a schedule the app sent no device delete for (e.g. still PENDING while the device
+ * already held it) stayed on the device and kept running, unseen in the app.
+ *
+ * `rows` are the records as they were BEFORE the delete. A slot is only sent while the deleted
+ * row still owned it: once another live schedule holds that slot, deleting it would remove
+ * that schedule instead. Runs in the background; the outcome goes to motor_schedule_logs.
+ */
+export async function deleteSchedulesFromDevice(rows) {
+    const owned = rows.filter(r => r.starter_id != null && r.motor_id != null && r.device_schedule_id != null
+        && !SLOT_FREE_STATUSES.includes(r.schedule_status ?? ""));
+    if (owned.length === 0)
+        return;
+    const byMotor = new Map();
+    for (const r of owned)
+        byMotor.set(r.motor_id, [...(byMotor.get(r.motor_id) ?? []), r]);
+    for (const [motorId, motorRows] of byMotor) {
+        const starterId = motorRows[0].starter_id;
+        const [starter] = await db
+            .select({ id: starterBoxes.id, mac_address: starterBoxes.mac_address, pcb_number: starterBoxes.pcb_number, device_allocation: starterBoxes.device_allocation, payload_version: starterBoxes.payload_version })
+            .from(starterBoxes).where(eq(starterBoxes.id, starterId));
+        const [motor] = await db.select({ motor_reference: motors.motor_reference }).from(motors).where(eq(motors.id, motorId));
+        if (!starter)
+            continue;
+        // Same lock the schedule push takes, so a new schedule can't be written into a slot
+        // while its old owner is being deleted.
+        if (!(await waitForPublishLock(starter.id))) {
+            logger.warn(`[schedule-delete] starter=${starter.id} publish lock busy — device delete skipped for records [${motorRows.map(r => r.id).join(",")}]`);
+            continue;
+        }
+        publishingMap.set(starter.id, true);
+        try {
+            // Re-check ownership under the lock: skip slots another live schedule took meanwhile.
+            const slots = [...new Set(motorRows.map(r => r.device_schedule_id))];
+            const taken = await db
+                .select({ slot: motorSchedules.device_schedule_id })
+                .from(motorSchedules)
+                .where(and(eq(motorSchedules.motor_id, motorId), inArray(motorSchedules.device_schedule_id, slots), ne(motorSchedules.status, "ARCHIVED"), notInArray(motorSchedules.schedule_status, [...SLOT_FREE_STATUSES])));
+            const takenSlots = new Set(taken.map(t => t.slot));
+            const freeSlots = slots.filter(s => !takenSlots.has(s));
+            if (freeSlots.length === 0)
+                continue;
+            const version = payloadVersionOf(starter);
+            const tags = SCHEDULE_CMD_TAGS[version];
+            const motorKey = /^m\d+$/i.test(motor?.motor_reference?.trim() ?? "") ? motor.motor_reference.trim().toLowerCase() : "m1";
+            const ids = encodeSlotMask(freeSlots);
+            const D = version === "2.0"
+                ? { cmd: SCHEDULE_CMD_DELETE, [motorKey]: { ids } }
+                : { m1: { cmd: SCHEDULE_CMD_DELETE, ids } };
+            const publishKey = starter.device_allocation === "false" ? starter.mac_address : starter.pcb_number;
+            let acked = false;
+            for (const waitMs of DELETE_ACK_WAIT_MS) {
+                const S = randomSequenceNumber();
+                publishData({ T: tags.cmd, S, D }, starter);
+                acked = await waitForAck([publishKey], waitMs, (p) => p?.T === tags.ack && p?.S === S);
+                if (acked)
+                    break;
+            }
+            const sentRows = motorRows.filter(r => freeSlots.includes(r.device_schedule_id));
+            logger.info(`[schedule-delete] starter=${starter.id} motor=${motorId} slots=[${freeSlots.join(",")}] acked=${acked}`);
+            await Promise.all(sentRows.map(r => insertScheduleLog({
+                schedule_id: r.id,
+                event_type: acked ? "DEVICE_ACK_DELETE" : "DELETE_SENT",
+                actor_type: "system",
+                details: { device_schedule_id: r.device_schedule_id, acked, ...(acked ? {} : { note: "Device did not acknowledge the delete" }) },
+            }).catch(() => null)));
+        }
+        catch (err) {
+            logger.error(`[schedule-delete] starter=${starter.id} motor=${motorId} failed: ${err?.message}`);
+        }
+        finally {
+            publishingMap.delete(starter.id);
+        }
+    }
 }

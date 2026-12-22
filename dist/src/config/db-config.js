@@ -5,6 +5,6 @@ export const dbConfig = {
     user: envData.DB_USER,
     password: envData.DB_PASSWORD,
     name: envData.DB_NAME,
-    // connectionString: envData.DATABASE_URL,
+    // connectionString: envData.DATABASE_URL, // uncomment with DATABASE_URL in env.ts for live
 };
 export default dbConfig;

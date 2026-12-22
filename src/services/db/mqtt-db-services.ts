@@ -1671,7 +1671,7 @@ export async function deviceSyncUpdate(message: any, topic: string) {
         return null;
       }
 
-      logger.warn(`No pending ACK found for ${macFromTopic}`);
+      logger.debug(`No pending ACK found for ${macFromTopic}`);
       return null;
     }
 

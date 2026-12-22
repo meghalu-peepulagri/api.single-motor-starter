@@ -29,6 +29,7 @@ import * as starterSettingsSchema from "./schemas/starter-settings.js";
 import * as subUserPermissionsSchema from "./schemas/sub-user-permissions.js";
 import * as userActivityLogsSchema from "./schemas/user-activity-logs.js";
 import * as usersSchema from "./schemas/users.js";
+import dbConfig from "../config/db-config.js";
 const dbClient = new Pool({
     host: env.DB_HOST,
     port: Number(env.DB_PORT),
@@ -39,6 +40,7 @@ const dbClient = new Pool({
         rejectUnauthorized: true,
         ca: fs.readFileSync(`${process.cwd()}/ca.pem`).toString(),
     },
+    //above all comment and below un comment get the love
     // connectionString: dbConfig.connectionString,
 });
 const db = drizzle(dbClient, {
