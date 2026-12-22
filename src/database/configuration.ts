@@ -34,17 +34,17 @@ import dbConfig from "../config/db-config.js";
 
 
 const dbClient = new Pool({
-  // host: env.DB_HOST,
-  // port: Number(env.DB_PORT),
-  // user: env.DB_USER,
-  // password: env.DB_PASSWORD,
-  // database: env.DB_NAME,
-  // ssl: {
-  //   rejectUnauthorized: true,
-  //   ca: fs.readFileSync(`${process.cwd()}/ca.pem`).toString(),
-  // },
+  host: env.DB_HOST,
+  port: Number(env.DB_PORT),
+  user: env.DB_USER,
+  password: env.DB_PASSWORD,
+  database: env.DB_NAME,
+  ssl: {
+    rejectUnauthorized: true,
+    ca: fs.readFileSync(`${process.cwd()}/ca.pem`).toString(),
+  },
   //above all comment and below un comment get the love
-  connectionString: dbConfig.connectionString,
+  // connectionString: dbConfig.connectionString,
 });
 
 const db = drizzle(dbClient, {
