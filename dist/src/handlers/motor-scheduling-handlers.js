@@ -26,7 +26,7 @@ const waitForPublishSlot = async (starterId, maxWaitMs = 15000, intervalMs = 300
         await new Promise((resolve) => setTimeout(resolve, intervalMs));
     }
 };
-import { pushPendingSchedulesForStarter, triggerSyncForCreatedSchedules } from "../helpers/schedule-sync-helper.js";
+import { deleteSchedulesFromDevice, pushPendingSchedulesForStarter, triggerSyncForCreatedSchedules } from "../helpers/schedule-sync-helper.js";
 import { getRecordById, getSingleRecordByMultipleColumnValues, updateRecordById, } from "../services/db/base-db-services.js";
 import { findOperationsByScheduleId, insertScheduleOperation, updateOperationAck, } from "../services/db/motor-schedule-operations-services.js";
 import { findScheduleLogsByScheduleId, insertScheduleLog, } from "../services/db/motor-schedule-logs-services.js";
@@ -204,7 +204,7 @@ export class MotorScheduleHandler {
             const scheduleId = +(c.req.param("id") ?? 0);
             paramsValidateException.validateId(scheduleId, "schedule id");
             const existed = await getRecordById(motorSchedules, scheduleId, [
-                "id", "schedule_status", "acknowledgement", "start_time", "end_time", "schedule_start_date", "starter_id", "motor_id"
+                "id", "schedule_status", "acknowledgement", "start_time", "end_time", "schedule_start_date", "starter_id", "motor_id", "device_schedule_id"
             ]);
             if (!existed)
                 throw new BadRequestException(SCHEDULE_NOT_FOUND);
@@ -220,6 +220,8 @@ export class MotorScheduleHandler {
             if (existed.motor_id) {
                 syncLastDeviceScheduleId(existed.motor_id).catch(() => null);
             }
+            // The device may hold this schedule even when the app sent no delete (e.g. still PENDING).
+            setImmediate(() => { deleteSchedulesFromDevice([existed]).catch(() => null); });
             if (existed.acknowledgement === 1) {
                 await Promise.all([
                     insertScheduleOperation({ schedule_id: scheduleId, operation: "DELETE", sent_at: new Date() }).catch(() => null),
@@ -549,7 +551,7 @@ export class MotorScheduleHandler {
                 throw new BadRequestException(BULK_SCHEDULE_IDS_REQUIRED);
             const toDelete = await db.query.motorSchedules.findMany({
                 where: inArray(motorSchedules.id, ids),
-                columns: { starter_id: true, motor_id: true },
+                columns: { id: true, starter_id: true, motor_id: true, device_schedule_id: true, schedule_status: true },
             });
             await db.update(motorSchedules)
                 .set({ schedule_status: "DELETED", deleted_by: userPayload.id, deleted_at: new Date(), status: "ARCHIVED", enabled: false, updated_at: new Date() })
@@ -559,6 +561,8 @@ export class MotorScheduleHandler {
             for (const mid of motorIds) {
                 syncLastDeviceScheduleId(mid).catch(() => null);
             }
+            // The device may hold these schedules even when the app sent no delete (e.g. still PENDING).
+            setImmediate(() => { deleteSchedulesFromDevice(toDelete).catch(() => null); });
             await ActivityService.logActivity({
                 performedBy: userPayload.id,
                 action: "SCHEDULES_BULK_DELETED",

@@ -737,10 +737,15 @@ export async function batchUpdateScheduleStatuses(
     if (group.last_stopped_at) setData.last_stopped_at = group.last_stopped_at;
     if (group.completed_at) setData.completed_at = group.completed_at;
 
+    // "Started" is the device's first start, not when this sync ran — otherwise a resume
+    // after PARTIAL replaces the real start (08:56) with the resume time (16:01).
+    const startedAtSql = group.last_started_at
+      ? { last_started_at: sql`COALESCE(${motorSchedules.actual_started_at}, ${group.last_started_at.toISOString()}::timestamp)` }
+      : {};
 
     const result = await db
       .update(motorSchedules)
-      .set(setData)
+      .set({ ...setData, ...startedAtSql })
       .where(inArray(motorSchedules.id, group.ids))
       .returning({ id: motorSchedules.id });
 
@@ -835,14 +840,21 @@ export async function updateActualScheduleFields(
   //   computedRunTime = wallClockMinutes(actualData.actual_start_time, actualData.actual_end_time);
   // }
 
+  // The device reports a fresh start (and can reset its run counter) when the motor starts
+  // again inside the same window, e.g. after a power cut. Keep the first start and never let
+  // the run time go down, so a restart doesn't hide the earlier run. End fields stay the
+  // latest report: the evaluator reads actual_ended_at to know whether the motor is off now.
+  const startedAt = actualData.actual_started_at ?? null;
   await trx
     .update(motorSchedules)
     .set({
-      actual_start_time: actualData.actual_start_time,
+      actual_start_time: sql`COALESCE(${motorSchedules.actual_start_time}, ${actualData.actual_start_time})`,
       actual_end_time: actualData.actual_end_time,
-      actual_started_at: actualData.actual_started_at ?? null,
+      actual_started_at: sql`COALESCE(${motorSchedules.actual_started_at}, ${startedAt ? startedAt.toISOString() : null}::timestamp)`,
       actual_ended_at: actualData.actual_ended_at ?? null,
-      actual_run_time: computedRunTime,
+      actual_run_time: computedRunTime == null
+        ? sql`${motorSchedules.actual_run_time}`
+        : sql`GREATEST(COALESCE(${motorSchedules.actual_run_time}, 0), ${computedRunTime})`,
       actual_type: actualData.actual_type,
       missed_minutes: actualData.missed_minutes ?? null,
       failure_at: actualData.failure_at ?? null,
