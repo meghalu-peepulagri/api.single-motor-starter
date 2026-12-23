@@ -11,7 +11,8 @@ export default defineConfig({
         user: process.env.DB_USER,
         password: process.env.DB_PASSWORD,
         database: process.env.DB_NAME,
-        ssl: {
+        // DB_SSL=false: plain connection, only for a database on a private network
+        ssl: process.env.DB_SSL === "false" ? false : {
             rejectUnauthorized: true,
             ca: fs.readFileSync(`${process.cwd()}/ca.pem`).toString(),
         },

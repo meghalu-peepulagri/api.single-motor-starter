@@ -1,6 +1,5 @@
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
-import fs from "fs";
 import { env } from "process";
 import * as alertsFaultsSchema from "./schemas/alerts-faults.js";
 import * as benchedStarterParametersSchema from "./schemas/benched-starter-parameters.js";
@@ -30,16 +29,14 @@ import * as subUserPermissionsSchema from "./schemas/sub-user-permissions.js";
 import * as userActivityLogsSchema from "./schemas/user-activity-logs.js";
 import * as usersSchema from "./schemas/users.js";
 import dbConfig from "../config/db-config.js";
+import { getDbSsl } from "../config/db-ssl.js";
 const dbClient = new Pool({
     host: env.DB_HOST,
     port: Number(env.DB_PORT),
     user: env.DB_USER,
     password: env.DB_PASSWORD,
     database: env.DB_NAME,
-    ssl: {
-        rejectUnauthorized: true,
-        ca: fs.readFileSync(`${process.cwd()}/ca.pem`).toString(),
-    },
+    ssl: getDbSsl(),
     //above all comment and below un comment get the love
     // connectionString: dbConfig.connectionString,
 });
