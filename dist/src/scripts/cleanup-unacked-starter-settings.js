@@ -20,7 +20,7 @@ import "dotenv/config";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { Pool } from "pg";
 import { sql } from "drizzle-orm";
-import fs from "fs";
+import { getDbSsl } from "../config/db-ssl.js";
 import { starterSettings } from "../database/schemas/starter-settings.js";
 const pool = new Pool({
     host: process.env.DB_HOST,
@@ -28,10 +28,7 @@ const pool = new Pool({
     user: process.env.DB_USER,
     password: process.env.DB_PASSWORD,
     database: process.env.DB_NAME,
-    ssl: {
-        rejectUnauthorized: true,
-        ca: fs.readFileSync(`${process.cwd()}/ca.pem`).toString(),
-    },
+    ssl: getDbSsl(),
 });
 const db = drizzle(pool, { schema: { starterSettings } });
 const APPLY = process.argv.includes("--apply");
